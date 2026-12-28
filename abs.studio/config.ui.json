@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "title": "ABS 身形工作台 · 方向键与鼠标",
-  "description": "ABS 0.998 · [ ] 切页，↑↓ 选择，←→ 调节，右 Shift 加速，Backspace 归零。\\ 切换裙摆字母；应用、覆盖、删除预设需确认两次。",
+  "description": "ABS 0.999 · [ ] 切页，↑↓ 选择，←→ 调节，右 Shift 加速，Backspace 归零。\\ 切换裙摆字母；应用、覆盖、删除预设需确认两次。",
   "fields": [
     {
       "key": "toggle",

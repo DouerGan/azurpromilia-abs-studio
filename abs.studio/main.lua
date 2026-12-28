@@ -1,4 +1,4 @@
--- ABS Studio 0.998 / local independent adaptation of Beauty 1.3.5
+-- ABS Studio 0.999 / local independent adaptation of Beauty 1.3.5
 local mod = { manages_status = true }
 local bridge = require('bridge')
 local hotkey = require('hotkey')
@@ -126,7 +126,7 @@ local function resolve_root(ctx,dt)
     -- Formation/root discovery is a bridge call. Cache it between low-frequency
     -- probes; the body tick will still notice a destroyed root immediately.
     rootProbeElapsed=rootProbeElapsed+(dt or 0)
-    if rootProbeElapsed<0.05 and (cachedRootId or currentHeroId) then
+    if rootProbeElapsed<0.032 then
         return cachedRoot,cachedRootId
     end
     rootProbeElapsed=0
@@ -263,7 +263,7 @@ function mod.on_tick(ctx,dt)
  end
  local sceneState=not root and ' · 独立预览' or rows[4] and ' · 同步预览' or ''
  local status=noModel and ' · 查找预览' or sceneState..(hudOpen and ' · 编辑中' or ' · 已就绪')
- report(ctx,locked and 'error' or 'active',locked and '存档异常 · 只读' or 'ABS 0.998 角色 '..id..status)
+ report(ctx,locked and 'error' or 'active',locked and '存档异常 · 只读' or 'ABS 0.999 角色 '..id..status)
 end
 function mod.on_stop(ctx)
  hud.close(ctx.game);if env then flush(ctx);pcall(execute,ctx,'return __ABS_STUDIO08.stop()') end

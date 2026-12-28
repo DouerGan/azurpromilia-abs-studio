@@ -19,7 +19,7 @@ local function alive(o)
     return true
 end
 local V={}
-local profiles,skirtEnabled={},{}
+local profiles={}
 -- Each row lists sliders for the three local axes. No unbounded products.
 local groups={
  breast={{1,2},{1,3},{1,4}},inner={{1,2,6,7},{1,3,6},{1,4,6,8}},outer={{1,2,5,9},{1,3,5},{1,4,5,10}},
@@ -122,7 +122,7 @@ local function groupActive(k)
     end
     return false
 end
-local S={records={},groups={},healthTimer=0,skirtTimer=0,bodyRevision=-1,inventory={},morphs={}}
+local S={records={},groups={},skirts={},healthTimer=0,bodyRevision=-1,inventory={},morphs={}}
 
 -- Short rolling event log, dumped into bones.txt. When a player reports "it does
 -- nothing", this shows exactly what happened (model swaps, rebinds, recoveries).
@@ -166,69 +166,78 @@ end
 -- Freeze a horizontal direction per chain in character space at bind time.
 -- Use the first non-central link, even if the renderer lists tips first.
 local function prepareFrame(frame,records)
- local center=U.Vector3.zero
- for _,r in ipairs(records) do
-  if r.kind=='hips' then center=frame:InverseTransformPoint(r.bone.position);break end
- end
- local dirs={}
+ local dirs,new={},{}
  for _,r in ipairs(records) do
   local t=r.skirt
-  if t then
+  if t and not r.failed then
+   if t.frame==frame then
+    if t.dir and not dirs[t.chain] then dirs[t.chain]=t.dir end
+   else new[#new+1]=r end
+  end
+ end
+ if #new==0 then return end
+ local center=U.Vector3.zero
+ for _,r in ipairs(records) do
+  if r.kind=='hips' and not r.failed then center=frame:InverseTransformPoint(r.bone.position);break end
+ end
+ local measured={}
+ for _,r in ipairs(new) do
+  local t=r.skirt
+  if not dirs[t.chain] then
    local p=frame:InverseTransformPoint(r.bone.position)
    local x,z=p.x-center.x,p.z-center.z
    local len=math.sqrt(x*x+z*z)
    local rank=tonumber(tostring(r.bone.name):match('(%d+)$')) or 1
-   if len>.005 and (not dirs[t.chain] or rank<dirs[t.chain].rank) then
-    dirs[t.chain]={x=x/len,z=z/len,rank=rank}
+   if len>.005 and (not measured[t.chain] or rank<measured[t.chain].rank) then
+    measured[t.chain]={x=x/len,z=z/len,rank=rank}
    end
   end
  end
- for _,r in ipairs(records) do
-  if r.skirt then r.skirt.frame=frame;r.skirt.dir=dirs[r.skirt.chain] end
+ for _,r in ipairs(new) do
+  local t=r.skirt;t.frame=frame;t.dir=dirs[t.chain] or measured[t.chain]
  end
 end
--- Models can be displayed at different rotations, origins and scales. Never
--- share a hips center, chain axis or per-tick world delta between copies.
+-- Isolate model copies and owners. Adding a renderer cannot change an
+-- existing link's direction, even if the current pose has flipped sides.
 local function prepareSkirts(root)
  local byFrame={}
  for _,g in ipairs(S.groups) do
   local frame=g.previewAxis or (root and root.transform)
-  if frame then
-   local items=byFrame[frame] or {};byFrame[frame]=items
+  if frame and not g.blocked and not g.pending then
+   local owners=byFrame[frame] or {};byFrame[frame]=owners
+   local id=g.hero or false
+   local items=owners[id] or {};owners[id]=items
    for _,r in ipairs(g.items) do
-    if r.skirt then r.skirt.frame=nil;r.skirt.dir=nil end
     if r.kind=='hips' or r.skirt then items[#items+1]=r end
    end
   end
  end
- for frame,items in pairs(byFrame) do
-  local ok,e=pcall(prepareFrame,frame,items)
-  if not ok then ev('axis skipped '..tostring(e)) end
+ for frame,owners in pairs(byFrame) do
+  for _,items in pairs(owners) do
+   local ok,e=pcall(prepareFrame,frame,items)
+   if not ok then ev('axis skipped '..tostring(e)) end
+  end
  end
 end
--- All links of a chain receive the same model-space translation. Cache it for
--- this tick only: unlike scale, the local offset depends on the animated parent.
-local function moveSkirt(r,V,cache)
+-- All links with the same frozen direction use one world delta per tick.
+-- Assign an absolute position from the live parent, not the previous proxy.
+local function moveSkirt(r,out,up,cache)
  local t=r.skirt
- local out=(V[t.all] or 0)+(t.part and V[t.part] or 0)
- local up=(V[t.all+8] or 0)+(t.part and V[t.part+8] or 0)
- if not t.dir then out=0 end
  if out==0 and up==0 then
   r.proxy.localPosition=U.Vector3.zero;t.moved=false
   return
  end
  local offsets=cache[t.frame]
  if not offsets then offsets={};cache[t.frame]=offsets end
- local diff=offsets[t.chain]
+ local key=t.dir or t.part or t.all
+ local diff=offsets[key]
  if not diff then
   out=math.min(450,math.max(-450,out))*.001
   up=math.min(450,math.max(-450,up))*.001
   local d=t.dir
-  local delta=U.Vector3(d and d.x*out or 0,up,d and d.z*out or 0)
-  diff=t.frame:TransformPoint(delta)-t.frame.position
-  offsets[t.chain]=diff
+  diff=t.frame:TransformPoint(U.Vector3(d and d.x*out or 0,up,d and d.z*out or 0))-t.frame.position
+  offsets[key]=diff
  end
- -- Set an absolute target based on this frame's original simulation, never the previous proxy.
  r.proxy.position=r.bone.position+diff
  t.moved=true
 end
@@ -297,10 +306,19 @@ local function cancelJob()
 end
 local retired={}
 -- Publish confirmed renderers progressively; no per-snapshot ownership.
-local scene={copies={},primary={},wait=0,burst=0,passes=0,rejected=0}
-local function resetScene()
-    scene.ids={};scene.candidates={};scene.probe=0;scene.copies={};scene.primary={};scene.scan=nil;scene.wait=0;scene.burst=1.2
-    scene.dirty=false;scene.matched=0;scene.rejected=0;scene.problem=nil;scene.guardIn=0;scene.cursor=0;scene.source=nil;scene.passes=0
+local scene={copies={},primary={},wait=0,queryIn=0,age=0,foundAt={},burst=0,passes=0,rejected=0}
+local function resetScene(keep)
+    local pool,seen={},{}
+    local function add(r)
+        if #pool<64 and not seen[r] then seen[r]=true;pool[#pool+1]=r end
+    end
+    if keep then
+        for r in pairs(scene.copies) do add(r) end
+        for _,r in ipairs(scene.candidates or {}) do if #pool>=64 then break end;add(r) end
+        if scene.scan then for _,r in ipairs(scene.scan.pool) do if #pool>=64 then break end;add(r) end end
+    end
+    scene.ids={};scene.candidates=pool;scene.probe=0;scene.copies={};scene.primary={};scene.scan=nil;scene.wait=0;scene.burst=1.2
+    scene.dirty=false;scene.age=0;scene.foundAt={};scene.lastPreviewMs=nil;scene.matched=0;scene.rejected=0;scene.problem=nil;scene.guardIn=0;scene.cursor=0;scene.source=nil;scene.passes=0
 end
 -- Keep the last three party rigs skinned while they are off screen. Only
 -- retain bindings while that exact root is alive; never bind by config ID.
@@ -316,7 +334,7 @@ local function restore(immediate,remember)
     for i=#S.groups,1,-1 do
         if S.groups[i].previewAxis then retire({table.remove(S.groups,i)}) end
     end
-    resetScene()
+    resetScene(not immediate)
     if remember and S.hero and #S.records>0 and alive(S.root) and #S.groups>0 then
         recent[#recent+1]={root=S.root,hero=S.hero,groups=S.groups}
     else retire(S.groups) end
@@ -324,16 +342,19 @@ local function restore(immediate,remember)
         if immediate or not alive(recent[i].root) then retire(table.remove(recent,i).groups) end
     end
     if immediate then while #retired>0 do release(table.remove(retired)) end end
-    S.groups={};S.records={};S.boundKey=nil;S.mask=nil;S.hero=nil;S.root=nil
-    S.bodyRevision=-1;S.newItems=nil;S.skirtWasActive=false
+    S.groups={};S.records={};S.skirts={};S.boundKey=nil;S.mask=nil;S.hero=nil;S.root=nil
+    S.bodyRevision=-1;S.newItems=nil
 end
 local function visible(r)
     return r.enabled~=false and (not r.gameObject or r.gameObject.activeInHierarchy~=false)
 end
 local function rebuildList()
-    S.records={};S.mask=nil;S.skirtTimer=0
+    S.records={};S.skirts={};S.mask=nil
     for _,g in ipairs(S.groups) do
-        for _,rec in ipairs(g.items) do S.records[#S.records+1]=rec end
+        for _,rec in ipairs(g.items) do
+            S.records[#S.records+1]=rec;rec.group=g
+            if rec.skirt then S.skirts[#S.skirts+1]=rec end
+        end
     end
 end
 -- A nearby explicit ID wins. Multiple different shadow proxies make an
@@ -392,8 +413,8 @@ local function inspect(root)
             if ok and current==axis and id==scene.ids[r] then
                 if tostring(r.name):lower():find('mesh_body',1,true) then add(r,axis)
                 else clothing[#clothing+1]=r end
-            else scene.copies[r]=nil;scene.ids[r]=nil end
-        else scene.copies[r]=nil;scene.ids[r]=nil end
+            else scene.copies[r]=nil;scene.ids[r]=nil;scene.foundAt[r]=nil end
+        else scene.copies[r]=nil;scene.ids[r]=nil;scene.foundAt[r]=nil end
     end
     for _,r in ipairs(clothing) do add(r,scene.copies[r]) end
     scene.dirty=false
@@ -442,26 +463,25 @@ local function inspect(root)
     end
     local removed=false
     for _,g in pairs(old) do retired[#retired+1]=g;removed=true end
-    -- Keep inventory order stable during regular probes. Only prioritize the
-    -- visible body on first entry, before hidden LODs and accessories.
-    if S.entering then
-        local front,back={},{}
-        for _,g in ipairs(groups) do
-            local target=g.visible and front or back
-            target[#target+1]=g
-        end
-        for _,g in ipairs(back) do front[#front+1]=g end
-        groups=front;S.entering=false
+    -- Prioritize visible bodies each time inventory changes, not just at entry.
+    local priority={{},{},{}}
+    for _,g in ipairs(groups) do
+        local body=g.visible and tostring(g.renderer.name or ''):lower():find('mesh_body',1,true)
+        local queue=priority[body and 1 or (g.visible and 2 or 3)]
+        queue[#queue+1]=g
     end
-    -- A newly spawned root may exist before the body/wardrobe is populated.
-    S.groups=groups;S.inspectIn=S.arrival>0 and (#S.records==0 and .05 or .15) or .75
+    groups=priority[1]
+    for i=2,3 do for _,g in ipairs(priority[i]) do groups[#groups+1]=g end end
+    S.entering=false
+    -- A new root can exist before its body/wardrobe is populated.
+    S.groups=groups;S.inspectIn=S.arrival>0 and (#S.records==0 and .05 or .12) or (root and .25 or .75)
     if removed then rebuildList();S.prepare=true end
 end
 local function begin(g)
     local r=g.renderer
     if not alive(r) then return end
     local bones=r.bones
-    if not bones then return end
+    if not bones or bones.Length==0 then return end
     local j={group=g,mesh=r.sharedMesh,source=bones,items={},index=0,byBone={},owner={},used={},repair={}}
     -- A null slot is only repairable with proof: same mesh, same layout, lost
     -- owned proxy, live original, and every other slot unchanged. No guessing
@@ -531,6 +551,12 @@ local function scanSlot(j,i)
     local fresh=not p
     if not p then p=acquire(b,name) end
     available[p]=nil;j.used[p]=true
+    if skirt then
+        skirt.moved=not fresh -- an adopted proxy (e.g. with ClothTug) may need a one-time reset
+        if old and old.skirt and old.proxy==p and not old.failed and old.hero==j.group.hero and j.group.mesh==j.mesh then
+            skirt.frame=old.skirt.frame;skirt.dir=old.skirt.dir;skirt.moved=old.skirt.moved
+        end
+    end
     j.items[#j.items+1]={renderer=j.group.renderer,idx=i,bone=b,proxy=p,kind=kind,skirt=skirt,fresh=fresh}
     return true
 end
@@ -558,9 +584,12 @@ local function commit(j)
     for _,rec in ipairs(g.items) do if not j.used[rec.proxy] then pcall(park,rec) end end
     if next(j.repair) then ev('repaired confirmed dead slot') end
     for _,rec in ipairs(j.items) do rec.hero=g.hero end
-    g.snapshot=cur;g.items=j.items;g.length=cur.Length;g.mesh=j.mesh;g.pending=false;g.retry=0
-    S.job=nil;rebuildList();S.prepare=true
-    for _,rec in ipairs(g.items) do S.newItems[#S.newItems+1]=rec end
+    g.snapshot=cur;g.items=j.items;g.length=cur.Length;g.mesh=j.mesh;g.pending=false;g.retry=0;g.readRetry=0
+    S.job=nil;rebuildList()
+    for _,rec in ipairs(g.items) do
+        S.newItems[#S.newItems+1]=rec
+        if rec.skirt and not rec.skirt.frame then S.prepare=true end
+    end
     return true
 end
 -- Hard ceilings also work in hosts with no clock, or a coarse timer. The
@@ -591,7 +620,6 @@ end
 local function check(g)
     local r=g.renderer
     if not alive(r) or g.mesh~=r.sharedMesh then return false end
-    if #g.items==0 then return true end
     local a=r.bones
     if not a or a.Length~=g.length then return false end
     for _,rec in ipairs(g.items) do
@@ -612,7 +640,7 @@ end
 -- is never proof of ownership: re-check identity at discovery AND commit.
 local function publish(r,axis,id)
     if scene.copies[r]==axis and scene.ids[r]==id then return end
-    scene.copies[r]=axis;scene.ids[r]=id;scene.dirty=true;scene.burst=1.2
+    scene.copies[r]=axis;scene.ids[r]=id;scene.foundAt[r]=scene.age;scene.dirty=true;scene.burst=1.2
 end
 local function candidate(r)
     local name=tostring(r.name or ''):lower()
@@ -631,7 +659,9 @@ local function discover(dt,budget)
         if scene.dirty or exhausted(budget) then return end
     end
     if not scene.scan then
-        if scene.wait>0 then return end
+        if scene.wait>0 or scene.queryIn>0 then return end
+        -- Cadence is start-to-start, not full traversal plus an extra sleep.
+        scene.queryIn=scene.burst>0 and .05 or .09
         local ok,list=pcall(enumerate)
         if not ok or not list then scene.problem=tostring(list);scene.wait=2;return end
         scene.scan={all=list,index=0,pool={},count=0,skipped=0}
@@ -657,7 +687,6 @@ local function discover(dt,budget)
     scene.candidates=scan.pool;scene.probe=0
     scene.scan=nil;scene.passes=scene.passes+1;scene.problem=nil
     scene.rejected=scan.skipped;scene.matched=scan.count
-    scene.wait=scene.burst>0 and .08 or .18
 end
 -- Validate all copies before edits. When idle, rotate the full hierarchy
 -- checks rather than repeatedly enumerating each sibling tree every frame.
@@ -676,7 +705,7 @@ local function guardCopies(dt)
             local ok,vis=pcall(visible,g.renderer)
             if not ok or not vis or ((all or (due and index==scene.cursor)) and not ownsPreview(g)) then
                 if S.job and S.job.group==g then cancelJob() end
-                scene.copies[g.renderer]=nil;scene.ids[g.renderer]=nil;scene.wait=0;scene.dirty=true;g.blocked=true;S.mask=nil
+                scene.copies[g.renderer]=nil;scene.ids[g.renderer]=nil;scene.foundAt[g.renderer]=nil;scene.wait=0;scene.dirty=true;g.blocked=true;S.mask=nil
                 for _,rec in ipairs(g.items) do rec.failed=true end
             end
         end
@@ -684,36 +713,49 @@ local function guardCopies(dt)
 end
 local function service(root,dt)
     local budget={slots=clock and 128 or 64,proxies=clock and 18 or 10,groups=clock and 3 or 2,untilTime=clock and clock()+.004}
-    scene.wait=scene.wait-dt;scene.burst=math.max(0,scene.burst-dt)
+    scene.age=scene.age+dt;scene.wait=scene.wait-dt;scene.queryIn=scene.queryIn-dt;scene.burst=math.max(0,scene.burst-dt)
     guardCopies(dt)
     S.arrival=math.max(0,S.arrival-dt)
     S.inspectIn=S.inspectIn-dt;S.healthTimer=S.healthTimer-dt
-    if not S.job and (scene.dirty or (S.inspectIn<=0 and not S.justInspected)) then
+    for _,g in ipairs(S.groups) do g.wait=math.max(0,(g.wait or 0)-dt) end
+    -- A hidden LOD can take several frames. Allow time for discovery while
+    -- it is staging; yield that job only when inventory really needs refresh.
+    local hidden=S.job and not S.job.group.visible
+    if (not S.job or hidden) and (scene.dirty or (not S.job and S.inspectIn<=0 and not S.justInspected)) then
+        if S.job then cancelJob() end
         S.justInspected=true;inspect(root)
         if exhausted(budget) then return true end
     else S.justInspected=false end
-    -- Finish visible main bindings before spending time on the global query.
-    if not S.job and not S.entering and not S.justInspected and not exhausted(budget) then
+    if (not S.job or hidden) and not S.entering and not S.justInspected and not exhausted(budget) then
         local pending=false
-        for _,g in ipairs(S.groups) do if g.pending and g.visible and (g.wait or 0)<=0 then pending=true;break end end
+        for _,g in ipairs(S.groups) do
+            if g.pending and not g.blocked and g.visible and g.wait==0 then pending=true;break end
+        end
+        if pending and hidden then cancelJob() end
         if not pending then
+            local limit=budget.untilTime
+            if limit then budget.untilTime=math.min(limit,clock()+.0015) end
             local ok,err=pcall(discover,dt,budget)
+            budget.untilTime=limit
             if not ok then scene.scan=nil;scene.wait=2;scene.problem=tostring(err) end
             if exhausted(budget) then return true end
             if scene.dirty then
+                if S.job then cancelJob() end
                 inspect(root);S.justInspected=true
                 if exhausted(budget) then return true end
             end
         end
     end
-    for _,g in ipairs(S.groups) do g.wait=math.max(0,(g.wait or 0)-dt) end
     while not exhausted(budget) do
         if not S.job then
             for _,g in ipairs(S.groups) do
                 if g.pending and not g.blocked and g.wait==0 then
                     local ok,err=pcall(begin,g)
-                    if not S.job then g.wait=S.arrival>0 and .05 or .75;ev('read deferred '..tostring(err));return true end
-                    break
+                    if S.job then break end
+                    g.readRetry=(g.readRetry or 0)+1
+                    g.wait=math.min(.75,.032*2^math.min(g.readRetry-1,5))
+                    budget.groups=budget.groups-1;ev('read deferred '..tostring(err))
+                    if exhausted(budget) then return true end
                 end
             end
         end
@@ -721,19 +763,13 @@ local function service(root,dt)
         local g=S.job.group
         local ok,done=pcall(advance,S.job,budget)
         if not ok or not done then
-            cancelJob();g.retry=(g.retry or 0)+1;g.wait=math.min(2,.15*g.retry)
+            cancelJob();g.retry=(g.retry or 0)+1;g.wait=math.min(2,.05*2^math.min(g.retry-1,6))
             ev('bind deferred '..tostring(done));return true
         end
         if S.job then return true end
     end
     if exhausted(budget) then return true end
     if #retired>0 then release(table.remove(retired));return true end
-    if S.prepare then
-        S.prepare=false;S.mask=nil;S.skirtTimer=0
-        local ok,err=pcall(prepareSkirts,root)
-        if not ok then ev('skirt axis: '..tostring(err)) end
-        ev('bound '..#S.records)
-    end
     if #S.groups>0 and S.healthTimer<=0 then
         S.healthTimer=.12/#S.groups
         S.cursor=(S.cursor or 0)%#S.groups+1
@@ -748,24 +784,48 @@ local function service(root,dt)
     for _,g in ipairs(S.groups) do if g.pending and (g.wait or 0)<=0 then return true end end
     return false
 end
-local function apply(body,skirt,list)
+local function failed(rec)
+    rec.failed=true;S.mask=nil
+    if rec.group then rec.group.pending=true end
+end
+local function applyBody(list)
     local perHero={}
     for _,rec in ipairs(list) do
-        if not rec.failed and ((rec.skirt and skirt and rec.skirt.frame) or (not rec.skirt and body)) then
+        if not rec.failed and not rec.skirt then
             local ok=pcall(function()
                 if rec.proxy.parent~=rec.bone then error('parent changed') end
                 local sample=rec.hero==S.hero and V or profiles[rec.hero]
                 if not sample then return end
                 local memo=perHero[sample]
                 if not memo then memo={};perHero[sample]=memo end
-                if rec.skirt then moveSkirt(rec,sample,memo) else
-                    local x,y,z=scaleFor(rec.kind,sample,memo)
-                    rec.proxy.localScale=U.Vector3(x,y,z)
-                end
+                local x,y,z=scaleFor(rec.kind,sample,memo)
+                rec.proxy.localScale=U.Vector3(x,y,z)
             end)
-            if not ok then
-                rec.failed=true;S.mask=nil
-                for _,g in ipairs(S.groups) do if g.renderer==rec.renderer then g.pending=true;break end end
+            if not ok then failed(rec) end
+        end
+    end
+end
+local function updateSkirts()
+    local vis,perHero={},{}
+    for _,rec in ipairs(S.skirts) do
+        local t,g=rec.skirt,rec.group
+        local sample=rec.hero==S.hero and V or profiles[rec.hero]
+        if sample and not rec.failed and not g.blocked and t.frame then
+            local out=t.dir and ((sample[t.all] or 0)+(t.part and sample[t.part] or 0)) or 0
+            local up=(sample[t.all+8] or 0)+(t.part and sample[t.part+8] or 0)
+            if t.moved or out~=0 or up~=0 then
+                if vis[g]==nil then
+                    local ok,v=pcall(visible,g.renderer);vis[g]=ok and v or false
+                end
+                if vis[g] then
+                    local cache=perHero[sample]
+                    if not cache then cache={};perHero[sample]=cache end
+                    local ok=pcall(function()
+                        if rec.proxy.parent~=rec.bone then error('parent changed') end
+                        moveSkirt(rec,out,up,cache)
+                    end)
+                    if not ok then failed(rec) end
+                end
             end
         end
     end
@@ -988,15 +1048,11 @@ function api.cameraFollow(us)
     return res[1], res[2]
 end
 
-local function hasSkirt(sample)
-    for i=121,#sample do if math.abs(sample[i])>.0001 then return true end end
-    return false
-end
 function api.tick(root, s1, s2, dt, values, revision, hero, saved)
     if saved then
         for id,sample in pairs(saved) do
             if type(id)=='string' and id:match('^%d+$') and #sample==184 then
-                profiles[id]=sample;skirtEnabled[id]=hasSkirt(sample)
+                profiles[id]=sample
             end
         end
         S.bodyRevision=-1;scene.wait=0
@@ -1061,15 +1117,21 @@ function api.tick(root, s1, s2, dt, values, revision, hero, saved)
         S.newItems={}
         local busy=service(root,dt)
         S.strength=s1;S.strength2=s2
-        local active=hasSkirt(V)
-        if not active then for _,g in ipairs(S.groups) do
-            if g.hero~=S.hero and skirtEnabled[g.hero] then active=true;break end
-        end end
-        S.skirtTimer=S.skirtTimer-dt
         local body=S.bodyRevision~=revision
-        local skirt=(active or S.skirtWasActive) and (body or S.skirtTimer<=0)
-        if body or skirt then apply(body,skirt,S.records) end
-        if #S.newItems>0 and not body then apply(true,not skirt,S.newItems) end
+        if body then applyBody(S.records) elseif #S.newItems>0 then applyBody(S.newItems) end
+        if S.prepare then
+            S.prepare=false;S.mask=nil
+            local ok,err=pcall(prepareSkirts,root)
+            if not ok then ev('skirt axis: '..tostring(err)) end
+        end
+        updateSkirts()
+        for _,rec in ipairs(S.newItems) do
+            local found=scene.foundAt[rec.renderer]
+            if found and not rec.skirt and not rec.failed then
+                scene.lastPreviewMs=math.floor((scene.age-found)*1000+.5)
+                scene.foundAt[rec.renderer]=nil
+            end
+        end
         if not S.firstBody then
             for _,rec in ipairs(S.newItems) do
                 if not rec.skirt and not rec.failed then
@@ -1080,7 +1142,6 @@ function api.tick(root, s1, s2, dt, values, revision, hero, saved)
         end
         S.newItems=nil
         S.bodyRevision=revision
-        if skirt then S.skirtTimer=.10;S.skirtWasActive=active end
         if busy then return true,'binding' end
         return true,'ready'
     end)
@@ -1144,9 +1205,9 @@ end
 
 function api.report()
     local lines = {}
-    lines[#lines+1]='ABS 0.998 renderers='..#S.groups..' proxies='..#S.records..' error='..tostring(S.lastError)
+    lines[#lines+1]='ABS 0.999 renderers='..#S.groups..' proxies='..#S.records..' error='..tostring(S.lastError)
     local n=0;for _,g in ipairs(S.groups) do if g.previewAxis then n=n+1 end end
-    lines[#lines+1]='SCENE hero='..tostring(S.hero)..' main='..tostring(S.root~=nil)..' preview='..n..' source='..tostring(scene.source)..' scans='..scene.passes..' matched='..tostring(scene.matched or 0)..' errors='..scene.rejected..' scanError='..tostring(scene.problem)
+    lines[#lines+1]='SCENE hero='..tostring(S.hero)..' main='..tostring(S.root~=nil)..' preview='..n..' source='..tostring(scene.source)..' scans='..scene.passes..' matched='..tostring(scene.matched or 0)..' errors='..scene.rejected..' previewBindMs='..tostring(scene.lastPreviewMs)..' scanError='..tostring(scene.problem)
     local owners={}
     for _,g in ipairs(S.groups) do if g.previewAxis then
         local id=tostring(g.hero);owners[id]=(owners[id] or 0)+1

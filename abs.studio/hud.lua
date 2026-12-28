@@ -1,4 +1,4 @@
--- ABS 0.998: a passive screen-space canvas. No camera, cursor or timescale changes.
+-- ABS 0.999: a passive screen-space canvas. No camera, cursor or timescale changes.
 local mod={};local C=require('controls');local defs=C.defs
 local ui,drag,mouse,idx,builder
 local labels={['104001']='源千代',['107002']='米沙',['107001']='西芙莉雅',['108005']='牛牛',['112002']='羊羊',['199001']='女主',['199002']='男主',['101010']='小玉',['101029']='小玉皮肤',['103002']='红宝石',['101014']='兰香子',['109002']='夏尔',['101007']='芃芃',['101008']='佩佩',['199003']='诺诺',['107003']='阿比',['108002']='璐璐卡',['108003']='米蒂',['101003']='寒悠悠',['102001']='莉莉',['108001']='忒拉拉',['109001']='未音',['199008']='枫糖',['111001']='法兰塔',['112001']='姬瑟贝露'}
@@ -104,7 +104,7 @@ local function create(g)
  for i,sec in ipairs(sections) do tabs[i]=bold(item('Tab'..i,37,-207+30*(i-1),122,28,ink,14,string.format('%02d %s',i,sec.short)),true) end
  u.presetTab=bold(item('PresetTab',37,184,122,28,ink,14,'预设管理'),true)
  item('LowerTrim',36,215,116,1,gold)
- center(item('Credit',22,239,144,24,ink,12,'By DouerGan.  ·  v0.998'));center(item('Version',22,263,144,24,grey,12,'v 0.998'))
+ center(item('Credit',22,239,144,24,ink,12,'By DouerGan.  ·  v0.999'));center(item('Version',22,263,144,24,grey,12,'v 0.999'))
  u.title=bold(item('Section',182,-277,115,34,ink,18),true)
  u.match=bold(right(item('SkirtCount',302,-277,232,30,accent,14,'')),true)
  u.hero=item('Hero',302,-277,159,26,grey,13);u.count=right(item('Page',460,-277,74,26,accent,14))
@@ -515,7 +515,7 @@ function mod.tick(ctx,dt,id,vals,adjust,focused,typing,save,mask,toggle,action,f
  local j=order[idx]
  local msg=pg==#sections and not mask and '读取中' or missing(j) and '未匹配：当前服装不支持此项' or (vals[j]>80 or vals[j]< -45) and '大幅调节，注意衣物接缝与拉伸' or defs[j][6]
  ui.text(ui.note,msg)
- ui.text(ui.save,'ABS   0.998     /     '..save)
+ ui.text(ui.save,'ABS   0.999     /     '..save)
  return true
 end
 return mod
