@@ -1,0 +1,1 @@
+Local adaptation for the user's existing AzurLua installation. Derived from the locally installed azlua.beauty 1.3.5 (body.lua, main.lua, input.lua, hotkey.lua, bridge.lua). See the bundled AzurLua host license; this is not an assertion of redistribution rights for third-party mods. New: ABS controls, HUD, per-character format, axis adjustments. For personal testing only.

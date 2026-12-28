@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "title": "ABS 身形工作台 · 方向键与鼠标",
+  "description": "ABS 0.998 · [ ] 切页，↑↓ 选择，←→ 调节，右 Shift 加速，Backspace 归零。\\ 切换裙摆字母；应用、覆盖、删除预设需确认两次。",
+  "fields": [
+    {
+      "key": "toggle",
+      "type": "hotkey",
+      "label": "通用 · 显示或隐藏面板",
+      "default": {
+        "key": 192,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "prev",
+      "type": "hotkey",
+      "label": "分类 · 上一类 [",
+      "default": {
+        "key": 219,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "next",
+      "type": "hotkey",
+      "label": "分类 · 下一类 ]",
+      "default": {
+        "key": 221,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "before",
+      "type": "hotkey",
+      "label": "选择 · 上一项 ↑",
+      "default": {
+        "key": 38,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "after",
+      "type": "hotkey",
+      "label": "选择 · 下一项 ↓",
+      "default": {
+        "key": 40,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "dec",
+      "type": "hotkey",
+      "label": "调整 · 减少 1% ←",
+      "default": {
+        "key": 37,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "inc",
+      "type": "hotkey",
+      "label": "调整 · 增加 1% →",
+      "default": {
+        "key": 39,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "confirm",
+      "type": "hotkey",
+      "label": "裙摆切组 / 预设确认 \\",
+      "default": {
+        "key": 220,
+        "control": false,
+        "alt": false,
+        "shift": false
+      }
+    },
+    {
+      "key": "drag",
+      "type": "checkbox",
+      "label": "允许鼠标点击分类、选择与拖动",
+      "default": true
+    }
+  ]
+}
+
