@@ -121,9 +121,12 @@ local M={keys={"abs.body.001","abs.body.002","abs.body.003","abs.body.004","abs.
  {"双耳与颈部","双耳厚度",-450,450,1,"局部缩放，不移动关节"}, -- 119
  {"双耳与颈部","双耳宽度",-450,450,1,"零点为原形，左右对称调整"}, -- 120
 }}
--- v0.992: hide legacy body sections 08..12 from the editor. Their keys and
--- definitions stay in storage so old ABS/ABSON presets remain compatible.
-while #M.sections > 7 do table.remove(M.sections) end
+-- 1.0.2: restore arms and head/neck pages only. Hand, foot and finger pages
+-- remain hidden; all 120 body definitions and their save keys stay unchanged.
+do
+ local keep={M.sections[1],M.sections[2],M.sections[3],M.sections[4],M.sections[5],M.sections[6],M.sections[7],M.sections[8],M.sections[9],M.sections[12]}
+ M.sections=keep
+end
 
 -- 121..184: eight banks, each with fixed A-H slots. Keep old keys unchanged.
 M.sections[#M.sections+1]={name='裙摆',short='裙摆',first='外扩',second='抬起',offset=120,count=8}
@@ -144,8 +147,18 @@ end
 -- Do not navigate to hidden body slots; keep skirt slots visible.
 do
  local uiOrder={}
- for pos,id in ipairs(M.order) do if pos<=67 or id>120 then uiOrder[#uiOrder+1]=id end end
+ for pos,id in ipairs(M.order) do
+  -- First 67 are the existing visible body controls; positions 68..87 are
+  -- upper/forearm controls; 109..120 are head/ear/neck controls.
+  if pos<=67 or (pos>=68 and pos<=87) or (pos>=109 and pos<=120) or id>120 then
+   uiOrder[#uiOrder+1]=id
+  end
+ end
  M.order=uiOrder
+ -- Recompute offsets after hiding the two intentionally omitted pages; the
+ -- saved parameter indices remain unchanged, only the presentation list shrinks.
+ M.sections[10].offset=M.sections[9].offset+M.sections[9].count
+ M.sections[11].offset=#M.order-8
 end
 -- Presentation only: storage remains side-major, axis, then A-H as in 0.99.
 M.skirtRows={1,3,5,7,2,4,6,8}

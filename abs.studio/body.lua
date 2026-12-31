@@ -107,10 +107,18 @@ local function scaleFor(k,V,cache)
  local t=groups[k];local thigh=t[1][1]==26
  local x,y,z=axis(V,t[1]),axis(V,t[2],thigh and 1+(V[26] or 0)/1200 or 1),axis(V,t[3]);cache[k]={x,y,z};return x,y,z
 end
--- v0.992 keeps sections 08..12 as legacy storage only. Their bones are no
--- longer proxied, so old preset values cannot reintroduce the old workload.
+-- 1.0.2 restores the arm and head/neck pages. Keep the same explicit
+-- whitelist for matching so hidden hand/foot pages remain inert while the
+-- restored controls are allowed to create proxy records again.
 local ACTIVE_IDS={}
-for _,idx in ipairs({1,2,3,4,66,67,68,69,6,7,70,8,5,9,71,10,72,11,12,13,73,14,15,74,75,76,16,17,18,77,19,20,65,78,21,22,23,79,80,81,24,82,83,25,84,85,26,27,28,29,86,87,30,88,89,90,31,32,33,91,92,34,93,94,35,95,96}) do ACTIVE_IDS[idx]=true end
+for _,idx in ipairs({
+  1,2,3,4,66,67,68,69,6,7,70,8,5,9,71,10,72,11,12,13,73,14,15,74,
+  75,76,16,17,18,77,19,20,65,78,21,22,23,79,80,81,24,82,83,25,84,85,
+  26,27,28,29,86,87,30,88,89,90,31,32,33,91,92,34,93,94,35,95,96,
+  36,37,38,97,98,99,39,100,40,101,
+  41,42,43,102,103,104,44,105,45,106,
+  56,57,58,59,60,118,119,120,61,62,63,64
+}) do ACTIVE_IDS[idx]=true end
 local function groupActive(k)
     local t=groups[k]
     if not t then return false end
@@ -318,6 +326,7 @@ local function resetScene(keep)
         if scene.scan then for _,r in ipairs(scene.scan.pool) do if #pool>=64 then break end;add(r) end end
     end
     scene.ids={};scene.candidates=pool;scene.probe=0;scene.copies={};scene.primary={};scene.scan=nil;scene.wait=0;scene.burst=1.2
+    scene.lastWorld=nil
     scene.dirty=false;scene.age=0;scene.foundAt={};scene.lastPreviewMs=nil;scene.matched=0;scene.rejected=0;scene.problem=nil;scene.guardIn=0;scene.cursor=0;scene.source=nil;scene.passes=0
 end
 -- Keep the last three party rigs skinned while they are off screen. Only
@@ -326,6 +335,30 @@ end
 local recent={}
 local function retire(groups)
     for _,g in ipairs(groups) do if #g.items>0 then retired[#retired+1]=g end end
+end
+-- Only the formation root is authoritative in the world. Do not infer world
+-- membership from the active scene or the existence of a player: menus can
+-- coexist with both. Check the model's own hierarchy, including pooled copies.
+local worldNodes={azurworld=true,openworld=true,bigworld=true,worldactors=true,
+    nodeplayer=true,nodenpc=true,nodehero=true,nodeactor=true,nodeentity=true,nodeactors=true,
+    npcs=true,npc=true,npcpool=true,npcroot=true,npcactors=true,worldnpc=true,
+    homeactors=true,homeactor=true,homenpc=true,homeland=true,homestead=true}
+local function worldBranch(t)
+    for depth=1,32 do
+        if not t then return false end
+        local name=tostring(t.name or ''):lower():gsub('%s*%(clone%)$','')
+        local key=name:gsub('[^a-z0-9]','')
+        if worldNodes[key] or name:match('^%[node%-npc') or name:match('^npc[_%-]')
+            or name:match('^home[_%-]actor') then return name end
+        -- A separately instantiated UI stage can share a high-level container.
+        if name:find('ui_scene',1,true) or name:match('^pre_story_program_%d+$')
+            or name:find('cutscene',1,true) or name:find('cinematic',1,true) then return false end
+        t=t.parent
+    end
+    return 'depth-limit'
+end
+local function parkedWorld(root)
+    return worldBranch(root.transform)
 end
 local function restore(immediate,remember)
     cancelJob()
@@ -336,6 +369,10 @@ local function restore(immediate,remember)
     end
     resetScene(not immediate)
     if remember and S.hero and #S.records>0 and alive(S.root) and #S.groups>0 then
+        local ok,world=pcall(parkedWorld,S.root)
+        remember=ok and not world
+    else remember=false end
+    if remember then
         recent[#recent+1]={root=S.root,hero=S.hero,groups=S.groups}
     else retire(S.groups) end
     for i=#recent,1,-1 do
@@ -386,7 +423,14 @@ local function identify(r)
             end
         end
         if found then
-            if found==S.hero or profiles[found] then return t,found end
+            if found==S.hero or profiles[found] then
+                local blocked=worldBranch(t)
+                if blocked then
+                    scene.lastWorld=blocked;scene.worldId=found
+                    return
+                end
+                return t,found
+            end
             return
         end
         t=t.parent
@@ -893,6 +937,25 @@ end
 local function dataRoot()
  return joinPath(U.Application.persistentDataPath,'ABS Studio')
 end
+-- One preference per installation, independent of heroes and presets.
+local languages={zh=true,ja=true,ko=true,en=true}
+function api.readLanguage()
+ local ok,v=pcall(function() return CS.System.IO.File.ReadAllText(joinPath(dataRoot(),'language.txt')) end)
+ if ok and type(v)=='string' then
+  local code=v:match('^%s*(%l%l)%s*$')
+  if languages[code] then return code end
+ end
+ return 'zh'
+end
+function api.writeLanguage(code)
+ if not languages[code] then return false end
+ local ok=pcall(function()
+  local dir=dataRoot()
+  pcall(function() CS.System.IO.Directory.CreateDirectory(dir) end)
+  CS.System.IO.File.WriteAllText(joinPath(dir,'language.txt'),code)
+ end)
+ return ok and api.readLanguage()==code
+end
 local function buildCandidates()
  if not STATE_CANDIDATES then
   local root=U.Application.persistentDataPath
@@ -1205,7 +1268,7 @@ end
 
 function api.report()
     local lines = {}
-    lines[#lines+1]='ABS 0.999 renderers='..#S.groups..' proxies='..#S.records..' error='..tostring(S.lastError)
+    lines[#lines+1]='ABS 1.0.2 renderers='..#S.groups..' proxies='..#S.records..' error='..tostring(S.lastError)
     local n=0;for _,g in ipairs(S.groups) do if g.previewAxis then n=n+1 end end
     lines[#lines+1]='SCENE hero='..tostring(S.hero)..' main='..tostring(S.root~=nil)..' preview='..n..' source='..tostring(scene.source)..' scans='..scene.passes..' matched='..tostring(scene.matched or 0)..' errors='..scene.rejected..' previewBindMs='..tostring(scene.lastPreviewMs)..' scanError='..tostring(scene.problem)
     local owners={}
@@ -1213,6 +1276,7 @@ function api.report()
         local id=tostring(g.hero);owners[id]=(owners[id] or 0)+1
     end end
     for id,count in pairs(owners) do lines[#lines+1]='PREVIEW id='..id..' renderers='..count..' profile='..(id==S.hero and 'live' or 'saved') end
+    if scene.lastWorld then lines[#lines+1]='WORLD_SKIP id='..scene.worldId..' node='..scene.lastWorld:sub(1,60):gsub('%c','?') end
     lines[#lines+1] = 'STATE ' .. api.statePath()
     lines[#lines+1] = 'EVENTS:'
     for _, e in ipairs(EV) do lines[#lines+1] = '  ' .. e end

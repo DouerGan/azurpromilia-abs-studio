@@ -2,7 +2,7 @@
 -- is focused and no text field is active. Same rules as camera.firstperson/hotkey.lua, with the prefix as a parameter.
 local api={}
 local modifiers={[0x10]=true,[0x11]=true,[0x12]=true,[0x5b]=true,[0x5c]=true,[0xa0]=true,[0xa1]=true,[0xa2]=true,[0xa3]=true,[0xa4]=true,[0xa5]=true}
-local names={[192]='`',[219]='[',[221]=']',[8]='退格',[37]='←',[38]='↑',[39]='→',[40]='↓',[0x20]='Space',[0x09]='Tab',[0x24]='Home',[0x23]='End',[0x2d]='Insert',[0x2e]='Delete',[0xbb]='+',[0xbd]='-',[0x6b]='Num+',[0x6d]='Num-', [220]='\\'}
+local names={[192]='`',[219]='[',[221]=']',[8]='Backspace',[37]='←',[38]='↑',[39]='→',[40]='↓',[0x20]='Space',[0x09]='Tab',[0x24]='Home',[0x23]='End',[0x2d]='Insert',[0x2e]='Delete',[0xbb]='+',[0xbd]='-',[0x6b]='Num+',[0x6d]='Num-', [220]='\\'}
 function api.binding(setting,prefix,default,fast)
  local key=setting(prefix..'_vk',default)
  local ctrl,alt,shift=setting(prefix..'_ctrl',false),setting(prefix..'_alt',false),setting(prefix..'_shift',false)

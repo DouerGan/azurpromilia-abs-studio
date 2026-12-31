@@ -1,4 +1,4 @@
--- ABS Studio 0.999 / local independent adaptation of Beauty 1.3.5
+-- ABS Studio 1.0.2 / local independent adaptation of Beauty 1.3.5
 local mod = { manages_status = true }
 local bridge = require('bridge')
 local hotkey = require('hotkey')
@@ -6,6 +6,7 @@ local input = require('input')
 
 local env,poll
 local C=require('controls')
+local L=require('locale');local T=L.t
 local hud=require('hud')
 local heroes,currentHeroId,lastSaveOk,lastReport,bodySource={},nil,nil,nil,nil
 local mask
@@ -160,9 +161,11 @@ local function ensure_ready(ctx)
     if not ok or not v then return false end
     env=v;sentRevision=nil
     local rows,err=execute(ctx,bodySource)
-    if not rows then report(ctx,'error','身材脚本载入失败:'..tostring(err)); env=nil; return false end
+    if not rows then report(ctx,'error',T('身材脚本载入失败:')..tostring(err)); env=nil; return false end
+    local pref=execute(ctx,'return __ABS_STUDIO08.readLanguage()')
+    L.set(pref and pref[1])
     local cfg=execute(ctx,'return __ABS_STUDIO08.readHeroes()')
-    locked=not parseHeroes(cfg and cfg[1]);if locked then report(ctx,'error','存档读取异常，已禁止写入') end
+    locked=not parseHeroes(cfg and cfg[1]);if locked then report(ctx,'error',T('存档读取异常，已禁止写入')) end
     sync={};if not locked then for id in pairs(heroes) do queueProfile(id) end end
     return true
 end
@@ -170,7 +173,7 @@ function mod.on_start(ctx)
     bodySource=require('body')
     hud.start(ctx)
     poll=hotkey.new()
-    report(ctx,'waiting_world','ABS 已加载 · 等待角色')
+    report(ctx,'waiting_world',T('ABS 已加载 · 等待角色'))
 end
 local function adjust(i,v)
  if locked then return end
@@ -179,6 +182,7 @@ local function adjust(i,v)
 end
 local function presetApi(ctx)
  return {
+  language=function(code) local r=execute(ctx,'return __ABS_STUDIO08.writeLanguage('..string.format('%q',code)..')');return r and r[1]==true end,
   list=function() local r=execute(ctx,'return __ABS_STUDIO08.presetList()');return r and r[1] or '' end,
   directory=function() local r=execute(ctx,'return __ABS_STUDIO08.presetDirectory()');return r and r[1] or '' end,
   read=function(name) local r=execute(ctx,'return __ABS_STUDIO08.presetRead('..string.format('%q',name)..')');return r and r[1] end,
@@ -251,19 +255,19 @@ function mod.on_tick(ctx,dt)
   if hudOpen or hud.loading() then hud.close(ctx.game) end
   hudOpen=false;uiDirty=true
  elseif shouldDraw then
-  good,open=pcall(hud.tick,ctx,dt,id,values,adjust,focused,typing,locked and '只读 · 存档异常' or dirty and (lastSaveOk==false and '写入失败 · 重试中' or '保存中…') or lastSaveOk and '已保存' or '按角色自动保存',mask,toggle,action,fast,confirm,reset,mouse,bindings,presetToggle,presetApi(ctx),presetJson,presetApply)
+  good,open=pcall(hud.tick,ctx,dt,id,values,adjust,focused,typing,locked and T('只读 · 存档异常') or dirty and (lastSaveOk==false and T('写入失败 · 重试中') or T('保存中…')) or lastSaveOk and T('已保存') or T('按角色自动保存'),mask,toggle,action,fast,confirm,reset,mouse,bindings,presetToggle,presetApi(ctx),presetJson,presetApply)
   uiTimer=.08;uiDirty=false;hudOpen=open
  end
  if not good then hud.close(ctx.game);ctx.log('ABS UI: '..tostring(open));open=false;hudOpen=false end
 
- if not rows or not rows[1] then report(ctx,'waiting_entity',tostring(err or (rows and rows[2]) or '等待绑定'));return end
+ if not rows or not rows[1] then report(ctx,'waiting_entity',tostring(err or (rows and rows[2]) or T('等待绑定')));return end
  if elapsed>3 and not toggle and not hud.loading() and not action and not presetToggle then
   elapsed=0;local r=execute(ctx,'return __ABS_STUDIO08.report()');if r and r[1] then ctx.write_state('bones.txt',r[1]) end
   ctx.write_state('state.txt',id..'='..lastNumsText)
  end
- local sceneState=not root and ' · 独立预览' or rows[4] and ' · 同步预览' or ''
- local status=noModel and ' · 查找预览' or sceneState..(hudOpen and ' · 编辑中' or ' · 已就绪')
- report(ctx,locked and 'error' or 'active',locked and '存档异常 · 只读' or 'ABS 0.999 角色 '..id..status)
+ local sceneState=not root and ' · '..T('独立预览') or rows[4] and ' · '..T('同步预览') or ''
+ local status=noModel and ' · '..T('查找预览') or sceneState..(hudOpen and ' · '..T('编辑中') or ' · '..T('已就绪'))
+ report(ctx,locked and 'error' or 'active',locked and T('存档异常 · 只读') or 'ABS 1.0.2 '..T('角色')..' '..id..status)
 end
 function mod.on_stop(ctx)
  hud.close(ctx.game);if env then flush(ctx);pcall(execute,ctx,'return __ABS_STUDIO08.stop()') end
